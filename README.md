@@ -1,0 +1,56 @@
+# LegionMonitorHID
+
+[中文](README.zh-CN.md)
+
+macOS `x86_64` kernel extension (`com.kslengyu.LegionMonitorHID`, **0.2.2**) for Hackintosh systems using `NVRMNVDAFramebuffer` to expose an external DDC/CI display as a VESA USB Monitor HID device so Control Center, System Settings, and brightness keys control the monitor natively with no background app.
+
+Source and build script only; no prebuilt `.kext` binaries are included.
+
+## How it works
+
+- `IOProviderClass` is set to `IOFramebuffer` instead of `IODisplay` because matching on `IODisplay` triggers a `WindowServer` sandbox denial (`deny(1) system-kext-load`).
+- `LegionMonitorHIDController` probes `NVRMNVDAFramebuffer`, polls its `IODisplay` child (skipping `IOBacklightDisplay`), ensures the display EDID contains a DisplayID (`0x70`) tag `0x29` 16-byte `ContainerID` block, and spawns a `LegionMonitorHID` (`IOHIDDevice`) child publishing the matching `kUSBContainerID`.
+- The HID report descriptor exposes VESA USB Monitor Control (`0x80`/`0x01`), Report ID `1` (128-byte EDID), and Report ID `2` (`0x82`/`0x10` Brightness, 16-bit range `4..400`, `UnitExponent = 0`) so both `CoreDisplay` (`DSBrightnessExternalCreate`) and `corebrightnessd` (`DSHIDDeviceNewExt`) bind to it.
+- `getReport` and `setReport` bridge to `IOFramebufferI2CInterface` DDC/CI VCP `0x10` via an async `thread_call_t` worker, opening and closing the I2C interface per transaction.
+
+## Build
+
+Requires Xcode or CommandLineTools macOS SDK (`MacOSX15.5.sdk`, `MacOSX15.4.sdk`, or active `xcrun --sdk macosx --show-sdk-path`):
+
+```bash
+bash build.sh
+```
+
+Or specify an SDK explicitly:
+
+```bash
+SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX15.4.sdk bash build.sh
+```
+
+Output is written to **build/LegionMonitorHID.kext**.
+
+## Install (AuxKC)
+
+Install to `/Library/Extensions/LegionMonitorHID.kext` with `root:wheel` ownership, rebuild `/Library/KernelCollections/AuxiliaryKernelExtensions.kc` with `kmutil create`, approve the kext in System Settings -> Privacy & Security if prompted, and reboot.
+
+## Display Overrides note
+
+If `/Library/Displays/Contents/Resources/Overrides/DisplayVendorID-XXXX/DisplayProductID-YYYY` overrides `IODisplayEDID` without a DisplayID `0x70` / tag `0x29` `ContainerID` block, `CoreDisplay` reads the override EDID first and skips the kernel-patched `ContainerID`. Append a 128-byte `0x70` extension block carrying the same 16-byte UUID (`4C 4D 48 00 <VID_hi> <VID_lo> <PID_hi> <PID_lo> <SN_be32> 4C 47 48 44`) to the override plist, or remove the custom `IODisplayEDID` override.
+
+## Tested setup
+
+Tested on Lenovo Legion Pro 5 `16IAX10` (macOS 26.7.3 `x86_64`, NullMoth `NVRMFB 3.4.1`, RTX 5070 Laptop) with an LG ULTRAGEAR (`1e6d:5c95`, `DisplayID 458709690`):
+
+- `CoreDisplay_Display_CopyDisplayContainerID(458709690)` returned `4C4D4800-1E6D-5C95-0005-7FF44C474844`.
+- `DisplayServicesCanChangeBrightness(458709690)` returned `True` (`err = 0`).
+- `DisplayServicesSetBrightness(458709690, 0.7469)` moved monitor DDC/CI VCP `0x10` from `83/100` to `62/100` and restored to `83/100`, with no user-space helper running.
+
+## Known limitations
+
+- `LegionMonitorHIDController::probe` currently matches `NVRMNVDAFramebuffer` only.
+- Assumes one external `IODisplay` per matched framebuffer head.
+- Repeated display hotplug/unplug and sleep/wake brightness recovery have not been extensively tested yet.
+
+## License
+
+[BSD 2-Clause License](LICENSE)
