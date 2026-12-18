@@ -44,12 +44,13 @@ Tested on Lenovo Legion Pro 5 `16IAX10` (macOS 26.7.3 `x86_64`, NullMoth `NVRMFB
 - `CoreDisplay_Display_CopyDisplayContainerID(458709690)` returned `4C4D4800-1E6D-5C95-0005-7FF44C474844`.
 - `DisplayServicesCanChangeBrightness(458709690)` returned `True` (`err = 0`).
 - `DisplayServicesSetBrightness(458709690, 0.7469)` moved monitor DDC/CI VCP `0x10` from `83/100` to `62/100` and restored to `83/100`, with no user-space helper running.
+- Physical DP unplug/replug on **0.2.3**: unplugging tore down the old HID nub (`external display detached; tore down HID nub`), replugging re-injected the 384-byte EDID `ContainerID`, read DDC `49/100` on attempt 1, republished a single `LegionMonitorHID` child, and `corebrightnessd` rebound automatically (`CanChangeBrightness = True`, subsequent `setReport` writes succeeded on attempt 1).
 
 ## Known limitations
 
 - `LegionMonitorHIDController::probe` currently matches `NVRMNVDAFramebuffer` only.
 - Assumes one external `IODisplay` per matched framebuffer head.
-- Repeated physical hotplug/unplug cycles and sleep/wake brightness recovery have not yet been tested end-to-end on `0.2.3` (verified on **0.2.2** across cold boot).
+- Sleep/wake brightness recovery has not been tested (system runs `pmset sleep 0`).
 
 ## License
 
