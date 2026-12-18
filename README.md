@@ -2,14 +2,14 @@
 
 [中文](README.zh-CN.md)
 
-macOS `x86_64` kernel extension (`com.kslengyu.LegionMonitorHID`, **0.2.2**) for Hackintosh systems using `NVRMNVDAFramebuffer` to expose an external DDC/CI display as a VESA USB Monitor HID device so Control Center, System Settings, and brightness keys control the monitor natively with no background app.
+macOS `x86_64` kernel extension (`com.kslengyu.LegionMonitorHID`, **0.2.3**) for Hackintosh systems using `NVRMNVDAFramebuffer` to expose an external DDC/CI display as a VESA USB Monitor HID device so Control Center, System Settings, and brightness keys control the monitor natively with no background app.
 
 Source and build script only; no prebuilt `.kext` binaries are included.
 
 ## How it works
 
 - `IOProviderClass` is set to `IOFramebuffer` instead of `IODisplay` because matching on `IODisplay` triggers a `WindowServer` sandbox denial (`deny(1) system-kext-load`).
-- `LegionMonitorHIDController` probes `NVRMNVDAFramebuffer`, polls its `IODisplay` child (skipping `IOBacklightDisplay`), ensures the display EDID contains a DisplayID (`0x70`) tag `0x29` 16-byte `ContainerID` block, and spawns a `LegionMonitorHID` (`IOHIDDevice`) child publishing the matching `kUSBContainerID`.
+- `LegionMonitorHIDController` probes `NVRMNVDAFramebuffer`, tracks its `IODisplay` child (skipping `IOBacklightDisplay`) on a `2 s` lifecycle poll (`1 s` when unplugged), ensures the display EDID contains a DisplayID (`0x70`) tag `0x29` 16-byte `ContainerID` block, and spawns or tears down the `LegionMonitorHID` (`IOHIDDevice`) child publishing the matching `kUSBContainerID`.
 - The HID report descriptor exposes VESA USB Monitor Control (`0x80`/`0x01`), Report ID `1` (128-byte EDID), and Report ID `2` (`0x82`/`0x10` Brightness, 16-bit range `4..400`, `UnitExponent = 0`) so both `CoreDisplay` (`DSBrightnessExternalCreate`) and `corebrightnessd` (`DSHIDDeviceNewExt`) bind to it.
 - `getReport` and `setReport` bridge to `IOFramebufferI2CInterface` DDC/CI VCP `0x10` via an async `thread_call_t` worker, opening and closing the I2C interface per transaction.
 
@@ -49,7 +49,7 @@ Tested on Lenovo Legion Pro 5 `16IAX10` (macOS 26.7.3 `x86_64`, NullMoth `NVRMFB
 
 - `LegionMonitorHIDController::probe` currently matches `NVRMNVDAFramebuffer` only.
 - Assumes one external `IODisplay` per matched framebuffer head.
-- Repeated display hotplug/unplug and sleep/wake brightness recovery have not been extensively tested yet.
+- Repeated physical hotplug/unplug cycles and sleep/wake brightness recovery have not yet been tested end-to-end on `0.2.3` (verified on **0.2.2** across cold boot).
 
 ## License
 

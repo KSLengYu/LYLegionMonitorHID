@@ -2,14 +2,14 @@
 
 [English](README.md)
 
-面向黑苹果（`x86_64`、`NVRMNVDAFramebuffer`）的 macOS 内核扩展（`com.kslengyu.LegionMonitorHID`，**0.2.2**），把支持 DDC/CI 的外接显示器模拟成 VESA USB Monitor HID 设备，让控制中心、系统设置与系统亮度键直接调节外接显示器亮度，不需要后台常驻软件。
+面向黑苹果（`x86_64`、`NVRMNVDAFramebuffer`）的 macOS 内核扩展（`com.kslengyu.LegionMonitorHID`，**0.2.3**），把支持 DDC/CI 的外接显示器模拟成 VESA USB Monitor HID 设备，让控制中心、系统设置与系统亮度键直接调节外接显示器亮度，不需要后台常驻软件。
 
 仓库仅包含源码与构建脚本，不附带预编译 `.kext`。
 
 ## 工作原理
 
 - **Info.plist** 使用 `IOProviderClass = IOFramebuffer` 而不是 `IODisplay`：直接匹配 `IODisplay` 会触发 `WindowServer` 沙盒拦截 `system-kext-load` 拒绝加载。
-- `LegionMonitorHIDController` 匹配 `NVRMNVDAFramebuffer` 后扫描子级外接 `IODisplay`（跳过 `IOBacklightDisplay`），确认或补入 DisplayID（`0x70`）`tag 0x29` 16 字节 `ContainerID` 扩展块，再发布带有相同 `kUSBContainerID` 的子设备 `LegionMonitorHID`（`IOHIDDevice`）。
+- `LegionMonitorHIDController` 匹配 `NVRMNVDAFramebuffer` 后以 `2 s`（未接外屏时 `1 s`）生命周期轮询监测子级外接 `IODisplay`（跳过 `IOBacklightDisplay`），确认或补入 DisplayID（`0x70`）`tag 0x29` 16 字节 `ContainerID` 扩展块，并随插拔动态发布或销毁带有相同 `kUSBContainerID` 的子设备 `LegionMonitorHID`（`IOHIDDevice`）。
 - HID 报告描述符声明 VESA USB Monitor（`0x80`/`0x01`）、Report ID `1`（128 字节 EDID）与 Report ID `2`（`0x82`/`0x10` Brightness，16 位逻辑范围 `4..400`，`UnitExponent = 0`），用于对接 `CoreDisplay`（`DSBrightnessExternalCreate`）和 `corebrightnessd`（`DSHIDDeviceNewExt`）。
 - `getReport` / `setReport` 通过 `thread_call_t` 异步工作线程调用 `IOFramebufferI2CInterface` 读写 DDC/CI VCP `0x10`，每次事务用完即关闭 I2C 接口。
 
@@ -49,7 +49,7 @@ SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX15.4.sdk bash build.sh
 
 - `LegionMonitorHIDController::probe` 目前只匹配 `NVRMNVDAFramebuffer`。
 - 每个帧缓冲节点按单台外接显示器处理。
-- 反复热拔插外接显示器及睡眠唤醒后的亮度恢复尚未做系统性压测。
+- `0.2.3` 的反复物理热拔插循环与睡眠唤醒后的亮度恢复尚未在实机上完整验证（`0.2.2` 已完成冷启动端到端验证）。
 
 ## 许可协议
 

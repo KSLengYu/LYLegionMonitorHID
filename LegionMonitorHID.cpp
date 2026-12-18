@@ -24,6 +24,8 @@ static const uint16_t kHidBrightMax = 400;
 static const uint16_t kHidBrightDefault = 200;
 static const uint32_t kMaxScanAttempts = 60;
 static const uint64_t kScanIntervalMs = 150;
+static const uint64_t kUnpluggedPollMs = 1000;
+static const uint64_t kHotplugPollMs = 2000;
 
 // USB Monitor Control Class (0x80/0x01) + EDID Feature Report (ID 1, 128B)
 // + VESA Virtual Controls Brightness Feature Report (ID 2, 0x82/0x10, 16-bit 4..400, UnitExponent 0).
@@ -163,10 +165,15 @@ public:
 private:
     IOFramebuffer *fFramebuffer;
     LegionMonitorHID *fHidDevice;
+    IODisplay *fTrackedDisplay;
+    uint32_t fTrackedVid;
+    uint32_t fTrackedPid;
+    uint32_t fTrackedSn;
     IOLock *fLock;
     thread_call_t fScanCall;
     uint32_t fScanAttempts;
     uint32_t fPostPublishChecks;
+    bool fHasSeenDisplay;
     bool fStopping;
     bool fScanRunning;
 
@@ -174,12 +181,14 @@ private:
     void scanForDisplay();
     void scheduleScanDelay(uint64_t delayMs);
     void teardownChild();
+    IODisplay *findExternalDisplay() const;
     static bool ensureDisplayContainerId(IODisplay *display,
                                          uint8_t outEdid128[128],
                                          uint32_t *outVid,
                                          uint32_t *outPid,
                                          uint32_t *outSn,
-                                         char outUuidStr[40]);
+                                         char outUuidStr[40],
+                                         bool verbose);
 };
 
 OSDefineMetaClassAndStructors(LegionMonitorHID, IOHIDDevice)
@@ -380,7 +389,7 @@ OSNumber *LegionMonitorHID::newProductIDNumber() const {
 }
 
 OSNumber *LegionMonitorHID::newVersionNumber() const {
-    return OSNumber::withNumber(0x0202U, 32);
+    return OSNumber::withNumber(0x0203U, 32);
 }
 
 OSNumber *LegionMonitorHID::newPrimaryUsagePageNumber() const {
@@ -848,8 +857,13 @@ bool LegionMonitorHIDController::start(IOService *provider) {
     }
 
     fHidDevice = nullptr;
+    fTrackedDisplay = nullptr;
+    fTrackedVid = 0;
+    fTrackedPid = 0;
+    fTrackedSn = 0;
     fScanAttempts = 0;
     fPostPublishChecks = 0;
+    fHasSeenDisplay = false;
     fStopping = false;
     fScanRunning = false;
 
@@ -888,7 +902,8 @@ bool LegionMonitorHIDController::ensureDisplayContainerId(IODisplay *display,
                                                           uint32_t *outVid,
                                                           uint32_t *outPid,
                                                           uint32_t *outSn,
-                                                          char outUuidStr[40]) {
+                                                          char outUuidStr[40],
+                                                          bool verbose) {
     OSObject *edidObj = display->copyProperty("IODisplayEDID");
     OSData *edidData = OSDynamicCast(OSData, edidObj);
     if (edidData == nullptr) {
@@ -1037,12 +1052,53 @@ bool LegionMonitorHIDController::ensureDisplayContainerId(IODisplay *display,
              uuid[4], uuid[5], uuid[6], uuid[7],
              uuid[8], uuid[9], uuid[10], uuid[11],
              uuid[12], uuid[13], uuid[14], uuid[15]);
-    LMH_LOG("ContainerID=%s (patched=%d, edidLen=%u)", outUuidStr, patched, edidLen);
+    if (patched != 0 || verbose) {
+        LMH_LOG("ContainerID=%s (patched=%d, edidLen=%u)", outUuidStr, patched, edidLen);
+    }
 
     *outVid = vid;
     *outPid = pid;
     *outSn = sn;
     return true;
+}
+
+IODisplay *LegionMonitorHIDController::findExternalDisplay() const {
+    if (fFramebuffer == nullptr) {
+        return nullptr;
+    }
+    IODisplay *found = nullptr;
+    OSIterator *fbIter = fFramebuffer->getChildIterator(gIOServicePlane);
+    if (fbIter == nullptr) {
+        return nullptr;
+    }
+    OSObject *child = nullptr;
+    while (found == nullptr && (child = fbIter->getNextObject()) != nullptr) {
+        if (IODisplay *direct = OSDynamicCast(IODisplay, child)) {
+            if (!direct->isInactive() && OSDynamicCast(IOBacklightDisplay, direct) == nullptr) {
+                direct->retain();
+                found = direct;
+            }
+        } else if (IODisplayConnect *conn = OSDynamicCast(IODisplayConnect, child)) {
+            if (conn->isInactive()) {
+                continue;
+            }
+            OSIterator *cIter = conn->getChildIterator(gIOServicePlane);
+            if (cIter != nullptr) {
+                OSObject *sub = nullptr;
+                while (found == nullptr && (sub = cIter->getNextObject()) != nullptr) {
+                    IODisplay *dsp = OSDynamicCast(IODisplay, sub);
+                    if (dsp != nullptr && !dsp->isInactive() &&
+                        OSDynamicCast(IOBacklightDisplay, dsp) == nullptr) {
+                        dsp->retain();
+                        found = dsp;
+                    }
+                }
+                cIter->release();
+            }
+        }
+    }
+    fbIter->release();
+    return found;
 }
 
 void LegionMonitorHIDController::scanForDisplay() {
@@ -1056,68 +1112,97 @@ void LegionMonitorHIDController::scanForDisplay() {
         IOLockUnlock(fLock);
         return;
     }
-    bool postCheckOnly = (fHidDevice != nullptr);
-    if (postCheckOnly && fPostPublishChecks >= 2) {
-        fScanRunning = false;
-        IOLockUnlock(fLock);
-        return;
-    }
     fScanRunning = true;
-    if (!postCheckOnly) {
+    IODisplay *prevDisplay = fTrackedDisplay;
+    LegionMonitorHID *prevHid = fHidDevice;
+    uint32_t prevVid = fTrackedVid;
+    uint32_t prevPid = fTrackedPid;
+    uint32_t prevSn = fTrackedSn;
+    uint32_t postChecks = fPostPublishChecks;
+    bool hasSeen = fHasSeenDisplay;
+    if (prevHid == nullptr) {
         ++fScanAttempts;
     }
     uint32_t attempt = fScanAttempts;
     IOLockUnlock(fLock);
+
+    IODisplay *curDisplay = findExternalDisplay();
+    if (curDisplay != nullptr && curDisplay == prevDisplay && prevHid != nullptr) {
+        if (postChecks < 2) {
+            uint8_t edid[128] = {};
+            uint32_t vid = 0;
+            uint32_t pid = 0;
+            uint32_t sn = 0;
+            char uuidStr[40] = {};
+            ensureDisplayContainerId(curDisplay, edid, &vid, &pid, &sn, uuidStr, false);
+        }
+        curDisplay->release();
+        IOLockLock(fLock);
+        if (postChecks < 2) {
+            ++fPostPublishChecks;
+        }
+        fScanRunning = false;
+        bool cont = !fStopping;
+        IOLockUnlock(fLock);
+        if (cont) {
+            scheduleScanDelay(kHotplugPollMs);
+        }
+        return;
+    }
 
     uint8_t edid[128] = {};
     uint32_t vid = 0;
     uint32_t pid = 0;
     uint32_t sn = 0;
     char uuidStr[40] = {};
-    bool found = false;
+    bool validEdid = (curDisplay != nullptr) &&
+                     ensureDisplayContainerId(curDisplay, edid, &vid, &pid, &sn, uuidStr, true);
 
-    OSIterator *fbIter = fFramebuffer ? fFramebuffer->getChildIterator(gIOServicePlane) : nullptr;
-    if (fbIter != nullptr) {
-        OSObject *child = nullptr;
-        while (!found && (child = fbIter->getNextObject()) != nullptr) {
-            if (IODisplay *direct = OSDynamicCast(IODisplay, child)) {
-                if (OSDynamicCast(IOBacklightDisplay, direct) == nullptr &&
-                    ensureDisplayContainerId(direct, edid, &vid, &pid, &sn, uuidStr)) {
-                    found = true;
-                }
-            } else if (IODisplayConnect *conn = OSDynamicCast(IODisplayConnect, child)) {
-                OSIterator *cIter = conn->getChildIterator(gIOServicePlane);
-                if (cIter != nullptr) {
-                    OSObject *sub = nullptr;
-                    while (!found && (sub = cIter->getNextObject()) != nullptr) {
-                        IODisplay *dsp = OSDynamicCast(IODisplay, sub);
-                        if (dsp != nullptr &&
-                            OSDynamicCast(IOBacklightDisplay, dsp) == nullptr &&
-                            ensureDisplayContainerId(dsp, edid, &vid, &pid, &sn, uuidStr)) {
-                            found = true;
-                        }
-                    }
-                    cIter->release();
-                }
+    if (validEdid) {
+        if (prevHid != nullptr && prevDisplay != nullptr &&
+            vid == prevVid && pid == prevPid && sn == prevSn) {
+            IODisplay *oldTracked = nullptr;
+            IOLockLock(fLock);
+            if (!fStopping && fHidDevice == prevHid) {
+                oldTracked = fTrackedDisplay;
+                fTrackedDisplay = curDisplay;
+                curDisplay = nullptr;
+                fPostPublishChecks = 0;
+                fHasSeenDisplay = true;
             }
+            fScanRunning = false;
+            bool cont = !fStopping;
+            IOLockUnlock(fLock);
+            OSSafeReleaseNULL(oldTracked);
+            OSSafeReleaseNULL(curDisplay);
+            LMH_LOG("re-tracked recreated IODisplay (vid=0x%x pid=0x%x sn=0x%x)", vid, pid, sn);
+            if (cont) {
+                scheduleScanDelay(kHotplugPollMs);
+            }
+            return;
         }
-        fbIter->release();
-    }
 
-    if (postCheckOnly) {
-        IOLockLock(fLock);
-        ++fPostPublishChecks;
-        uint32_t checkNum = fPostPublishChecks;
-        fScanRunning = false;
-        bool scheduleNext = (!fStopping && checkNum < 2);
-        IOLockUnlock(fLock);
-        if (scheduleNext) {
-            scheduleScanDelay(3000);
+        if (prevHid != nullptr) {
+            IODisplay *oldTracked = nullptr;
+            LegionMonitorHID *oldHid = nullptr;
+            IOLockLock(fLock);
+            oldHid = fHidDevice;
+            fHidDevice = nullptr;
+            oldTracked = fTrackedDisplay;
+            fTrackedDisplay = nullptr;
+            fTrackedVid = 0;
+            fTrackedPid = 0;
+            fTrackedSn = 0;
+            fPostPublishChecks = 0;
+            IOLockUnlock(fLock);
+            if (oldHid != nullptr) {
+                oldHid->terminate();
+                oldHid->detach(this);
+                oldHid->release();
+            }
+            OSSafeReleaseNULL(oldTracked);
         }
-        return;
-    }
 
-    if (found) {
         LegionMonitorHID *hid = OSTypeAlloc(LegionMonitorHID);
         if (hid != nullptr && hid->initWithDisplay(fFramebuffer, edid, vid, pid, sn, uuidStr)) {
             if (hid->attach(this)) {
@@ -1127,16 +1212,23 @@ void LegionMonitorHIDController::scanForDisplay() {
                     if (!fStopping && fHidDevice == nullptr) {
                         fHidDevice = hid;
                         hid = nullptr;
+                        fTrackedDisplay = curDisplay;
+                        curDisplay = nullptr;
+                        fTrackedVid = vid;
+                        fTrackedPid = pid;
+                        fTrackedSn = sn;
+                        fPostPublishChecks = 0;
+                        fHasSeenDisplay = true;
                         published = true;
                     }
                     fScanRunning = false;
-                    bool schedulePost = (published && !fStopping);
+                    bool cont = (published && !fStopping);
                     IOLockUnlock(fLock);
                     if (published) {
                         LMH_LOG("published HID nub (attempt %u, vid=0x%x pid=0x%x sn=0x%x)",
                                 attempt, vid, pid, sn);
-                        if (schedulePost) {
-                            scheduleScanDelay(2000);
+                        if (cont) {
+                            scheduleScanDelay(kHotplugPollMs);
                         }
                         return;
                     }
@@ -1146,27 +1238,55 @@ void LegionMonitorHIDController::scanForDisplay() {
             }
         }
         OSSafeReleaseNULL(hid);
+        OSSafeReleaseNULL(curDisplay);
+    } else {
+        OSSafeReleaseNULL(curDisplay);
+        if (prevHid != nullptr || prevDisplay != nullptr) {
+            LegionMonitorHID *oldHid = nullptr;
+            IODisplay *oldTracked = nullptr;
+            IOLockLock(fLock);
+            oldHid = fHidDevice;
+            fHidDevice = nullptr;
+            oldTracked = fTrackedDisplay;
+            fTrackedDisplay = nullptr;
+            fTrackedVid = 0;
+            fTrackedPid = 0;
+            fTrackedSn = 0;
+            fPostPublishChecks = 0;
+            fHasSeenDisplay = true;
+            IOLockUnlock(fLock);
+            if (oldHid != nullptr) {
+                oldHid->terminate();
+                oldHid->detach(this);
+                oldHid->release();
+            }
+            OSSafeReleaseNULL(oldTracked);
+            LMH_LOG("external display detached; tore down HID nub");
+        }
     }
 
     IOLockLock(fLock);
     fScanRunning = false;
-    bool retry = (!fStopping && fHidDevice == nullptr && attempt < kMaxScanAttempts);
+    bool cont = !fStopping;
+    hasSeen = fHasSeenDisplay;
     IOLockUnlock(fLock);
 
-    if (retry) {
-        scheduleScanDelay(kScanIntervalMs);
-    } else if (!found) {
-        LMH_LOG("no external IODisplay with valid EDID found after %u attempts", attempt);
+    if (cont) {
+        uint64_t nextMs = (!hasSeen && attempt < kMaxScanAttempts) ? kScanIntervalMs : kUnpluggedPollMs;
+        scheduleScanDelay(nextMs);
     }
 }
 
 void LegionMonitorHIDController::teardownChild() {
     LegionMonitorHID *hid = nullptr;
+    IODisplay *tracked = nullptr;
     if (fLock != nullptr) {
         IOLockLock(fLock);
         fStopping = true;
         hid = fHidDevice;
         fHidDevice = nullptr;
+        tracked = fTrackedDisplay;
+        fTrackedDisplay = nullptr;
         IOLockUnlock(fLock);
     } else {
         fStopping = true;
@@ -1193,6 +1313,7 @@ void LegionMonitorHIDController::teardownChild() {
         hid->detach(this);
         hid->release();
     }
+    OSSafeReleaseNULL(tracked);
 }
 
 bool LegionMonitorHIDController::willTerminate(IOService *provider, IOOptionBits options) {
@@ -1215,6 +1336,7 @@ void LegionMonitorHIDController::stop(IOService *provider) {
 }
 
 void LegionMonitorHIDController::free() {
+    OSSafeReleaseNULL(fTrackedDisplay);
     if (fScanCall != nullptr) {
         thread_call_free(fScanCall);
         fScanCall = nullptr;
@@ -1232,7 +1354,7 @@ kern_return_t _start(kmod_info_t *ki, void *data);
 kern_return_t _stop(kmod_info_t *ki, void *data);
 
 __attribute__((visibility("default"))) KMOD_EXPLICIT_DECL(
-    com.kslengyu.LegionMonitorHID, "0.2.2", _start, _stop)
+    com.kslengyu.LegionMonitorHID, "0.2.3", _start, _stop)
 
 kern_return_t _start(kmod_info_t *, void *) {
     return KERN_SUCCESS;
