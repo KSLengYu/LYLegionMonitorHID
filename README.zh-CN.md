@@ -46,12 +46,13 @@ SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX15.4.sdk bash build.sh
 - 调用 `DisplayServicesSetBrightness(458709690, 0.7469)` 将显示器实体 DDC VCP `0x10` 从 `83/100` 调至 `62/100`，恢复后回到 `83/100`；控制中心与系统设置原生滑块可正常调节。
 - **0.2.3** 物理 DP 热拔插实测：拔线后销毁旧 HID 节点（`external display detached; tore down HID nub`），插回后重新补入 384 字节 EDID `ContainerID`、第 1 次尝试读出 DDC 亮度 `49/100` 并重建单个 `LegionMonitorHID` 节点，`corebrightnessd` 自动重连（`CanChangeBrightness = True`，后续 `setReport` 写入均 `attempt 1` 成功）。
 - **0.2.3** 完整 `0 W D3cold -> D0` 物理拔插 DP 线实测（`off_count=1 -> on_count=1`，独显 `519 ms` 冷唤醒）：插回后重新补入 384 字节 EDID `ContainerID`、发布单个 `LegionMonitorHID` 节点、读回 DDC `58/100`，`corebrightnessd` 自动重连（`CanChangeBrightness = True`、`GetBrightness = 0.7178`，后续 `setReport` 写入均为 `attempt 1` 成功）。
+- 混合模式 ACPI S3 睡眠唤醒实测（2026-12-18，搭配 `LegionHybrid` + `xeintelfbsleep=1`）：拔外屏进 `0 W D3cold` S3 -> 睡眠期间插入 DP 线 -> 唤醒（`525 ms` `D3cold -> D0`），`LegionMonitorHID` DDC 第 1 次尝试成功。
 
 ## 已知限制
 
 - `LegionMonitorHIDController::probe` 目前只匹配 `NVRMNVDAFramebuffer`。
 - 每个帧缓冲节点按单台外接显示器处理。
-- 整机睡眠唤醒后的亮度恢复未测（当前系统配置 `pmset sleep 0`）。
+- 睡眠唤醒后的亮度恢复已在 `16IAX10` 混合模式 ACPI S3 实测通过；纯独显模式 S3 与 S0ix 未测。
 
 ## 许可协议
 
