@@ -1,6 +1,8 @@
-# LegionMonitorHID
+# LYLegionMonitorHID
 
 [English](README.md)
+
+原仓库名 `LegionMonitorHID`；内核扩展文件名仍为 `LegionMonitorHID.kext`。
 
 面向黑苹果（`x86_64`、`NVRMNVDAFramebuffer`）的 macOS 内核扩展（`com.kslengyu.LegionMonitorHID`，**0.2.3**），把支持 DDC/CI 的外接显示器模拟成 VESA USB Monitor HID 设备，让控制中心与系统设置直接调节外接显示器亮度，不需要后台常驻软件（外接屏亮度键路由依赖系统焦点，未单独实测）。
 

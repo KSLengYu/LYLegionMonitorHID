@@ -1,6 +1,8 @@
-# LegionMonitorHID
+# LYLegionMonitorHID
 
 [中文](README.zh-CN.md)
+
+Renamed from `LegionMonitorHID`; the kext is still `LegionMonitorHID.kext`.
 
 macOS `x86_64` kernel extension (`com.kslengyu.LegionMonitorHID`, **0.2.3**) for Hackintosh systems using `NVRMNVDAFramebuffer` to expose an external DDC/CI display as a VESA USB Monitor HID device so Control Center and System Settings control the monitor natively with no background app (external-display brightness key routing depends on macOS display focus and was not separately verified).
 
