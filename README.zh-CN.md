@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-面向黑苹果（`x86_64`、`NVRMNVDAFramebuffer`）的 macOS 内核扩展（`com.kslengyu.LegionMonitorHID`，**0.2.3**），把支持 DDC/CI 的外接显示器模拟成 VESA USB Monitor HID 设备，让控制中心、系统设置与系统亮度键直接调节外接显示器亮度，不需要后台常驻软件。
+面向黑苹果（`x86_64`、`NVRMNVDAFramebuffer`）的 macOS 内核扩展（`com.kslengyu.LegionMonitorHID`，**0.2.3**），把支持 DDC/CI 的外接显示器模拟成 VESA USB Monitor HID 设备，让控制中心与系统设置直接调节外接显示器亮度，不需要后台常驻软件（外接屏亮度键路由依赖系统焦点，未单独实测）。
 
 仓库仅包含源码与构建脚本，不附带预编译 `.kext`。
 
@@ -54,6 +54,7 @@ SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX15.4.sdk bash build.sh
 - 每个帧缓冲节点按单台外接显示器处理。
 - 睡眠唤醒后的亮度恢复已在 `16IAX10` 混合模式 ACPI S3 实测通过；纯独显模式 S3 与 S0ix 未测。
 
-## 许可协议
+## 致谢与许可协议
 
-[BSD 2-Clause License](LICENSE)
+- NullMoth Systems（[nullmoth/nvidia-macos-driver](https://github.com/nullmoth/nvidia-macos-driver)）：`NVRMNVDAFramebuffer` / `NVRMFB`。
+- [BSD 2-Clause License](LICENSE)

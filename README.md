@@ -2,7 +2,7 @@
 
 [中文](README.zh-CN.md)
 
-macOS `x86_64` kernel extension (`com.kslengyu.LegionMonitorHID`, **0.2.3**) for Hackintosh systems using `NVRMNVDAFramebuffer` to expose an external DDC/CI display as a VESA USB Monitor HID device so Control Center, System Settings, and brightness keys control the monitor natively with no background app.
+macOS `x86_64` kernel extension (`com.kslengyu.LegionMonitorHID`, **0.2.3**) for Hackintosh systems using `NVRMNVDAFramebuffer` to expose an external DDC/CI display as a VESA USB Monitor HID device so Control Center and System Settings control the monitor natively with no background app (external-display brightness key routing depends on macOS display focus and was not separately verified).
 
 Source and build script only; no prebuilt `.kext` binaries are included.
 
@@ -54,6 +54,7 @@ Tested on Lenovo Legion Pro 5 `16IAX10` (macOS 26.7.3 `x86_64`, NullMoth `NVRMFB
 - Assumes one external `IODisplay` per matched framebuffer head.
 - Sleep/wake brightness recovery is verified on Hybrid ACPI S3 wake on `16IAX10`; dGPU-only S3 and S0ix are untested.
 
-## License
+## Credits and license
 
-[BSD 2-Clause License](LICENSE)
+- NullMoth Systems ([nullmoth/nvidia-macos-driver](https://github.com/nullmoth/nvidia-macos-driver)): `NVRMNVDAFramebuffer` / `NVRMFB`.
+- [BSD 2-Clause License](LICENSE)
