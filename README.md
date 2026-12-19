@@ -45,6 +45,7 @@ Tested on Lenovo Legion Pro 5 `16IAX10` (macOS 26.7.3 `x86_64`, NullMoth `NVRMFB
 - `DisplayServicesCanChangeBrightness(458709690)` returned `True` (`err = 0`).
 - `DisplayServicesSetBrightness(458709690, 0.7469)` moved monitor DDC/CI VCP `0x10` from `83/100` to `62/100` and restored to `83/100`, with no user-space helper running.
 - Physical DP unplug/replug on **0.2.3**: unplugging tore down the old HID nub (`external display detached; tore down HID nub`), replugging re-injected the 384-byte EDID `ContainerID`, read DDC `49/100` on attempt 1, republished a single `LegionMonitorHID` child, and `corebrightnessd` rebound automatically (`CanChangeBrightness = True`, subsequent `setReport` writes succeeded on attempt 1).
+- Full `0 W D3cold -> D0` physical DP unplug/replug on **0.2.3** (`off_count=1 -> on_count=1`, `519 ms` GPU wake): re-injected the 384-byte EDID `ContainerID`, published a single `LegionMonitorHID` child, read DDC `58/100`, and `corebrightnessd` rebound automatically (`CanChangeBrightness = True`, `GetBrightness = 0.7178`, subsequent `setReport` writes succeeded on attempt 1).
 
 ## Known limitations
 
