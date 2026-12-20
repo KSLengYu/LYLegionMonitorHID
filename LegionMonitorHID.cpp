@@ -821,7 +821,8 @@ IOService *LegionMonitorHIDController::probe(IOService *provider, SInt32 *score)
         return nullptr;
     }
     const char *cls = provider->getMetaClass() ? provider->getMetaClass()->getClassName() : "";
-    if (strcmp(cls, "NVRMNVDAFramebuffer") != 0) {
+    if (strcmp(cls, "NVRMNVDAFramebuffer") != 0 &&
+        strcmp(cls, "XeGfxIntelExtFramebuffer") != 0) {
         return nullptr;
     }
     if (score != nullptr) {
@@ -869,7 +870,8 @@ bool LegionMonitorHIDController::start(IOService *provider) {
 
     registerService();
     scheduleScanDelay(kScanIntervalMs);
-    LMH_LOG("controller started on NVRMNVDAFramebuffer");
+    const char *cls = provider->getMetaClass() ? provider->getMetaClass()->getClassName() : "?";
+    LMH_LOG("controller started on %s", cls);
     return true;
 }
 
